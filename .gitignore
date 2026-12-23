@@ -1,0 +1,15 @@
+node_modules/
+dist/
+.test-dist/
+coverage/
+.env
+.env.*
+!.env.example
+.local/
+*.log
+test-results/
+playwright-report/
+*.tsbuildinfo
+deploy/tls/
+*.pem
+benchmark-latest.json

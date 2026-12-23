@@ -1,0 +1,62 @@
+[
+  {
+    "count": 10,
+    "connected": 10,
+    "joinMs": 346,
+    "seconds": 12.01,
+    "broadcasts": 24,
+    "deliveries": 240,
+    "completeBatches": 24,
+    "missing": 0,
+    "divergent": 0,
+    "p95IntervalMs": 529,
+    "p95LoopMs": 20.35,
+    "cpuCorePct": 5,
+    "rssMB": 174
+  },
+  {
+    "count": 30,
+    "connected": 30,
+    "joinMs": 493,
+    "seconds": 12.01,
+    "broadcasts": 23,
+    "deliveries": 690,
+    "completeBatches": 23,
+    "missing": 0,
+    "divergent": 0,
+    "p95IntervalMs": 533,
+    "p95LoopMs": 17.25,
+    "cpuCorePct": 10,
+    "rssMB": 152
+  },
+  {
+    "count": 50,
+    "connected": 50,
+    "joinMs": 1493,
+    "seconds": 12.01,
+    "broadcasts": 23,
+    "deliveries": 1150,
+    "completeBatches": 23,
+    "missing": 0,
+    "divergent": 0,
+    "p95IntervalMs": 569,
+    "p95LoopMs": 36.7,
+    "cpuCorePct": 9,
+    "rssMB": 170
+  },
+  {
+    "count": 100,
+    "connected": 100,
+    "joinMs": 1492,
+    "seconds": 12.01,
+    "broadcasts": 23,
+    "deliveries": 2300,
+    "completeBatches": 23,
+    "missing": 0,
+    "divergent": 0,
+    "p95IntervalMs": 532,
+    "p95LoopMs": 25.54,
+    "cpuCorePct": 10,
+    "rssMB": 189
+  }
+]

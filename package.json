@@ -1,0 +1,55 @@
+{
+  "name": "tickroom-backend",
+  "version": "1.0.0",
+  "private": true,
+  "engines": {
+    "node": ">=22.13.1"
+  },
+  "scripts": {
+    "dev": "tsx watch src/index.ts",
+    "build": "tsc -p tsconfig.json",
+    "start": "node dist/index.js",
+    "test": "npm run build && jest --runInBand && node --test tests/foundation.test.cjs",
+    "test:e2e": "npm run build && node tests/browser.cjs",
+    "test:production": "npm run build && node tests/production.cjs",
+    "seed": "tsx src/seed.ts",
+    "db:check": "tsx src/checkDatabase.ts",
+    "bootstrap": "tsx src/bootstrap.ts",
+    "benchmark": "tsx tests/load.ts",
+    "demo": "tsx src/index.ts --demo"
+  },
+  "dependencies": {
+    "@node-rs/argon2": "2.2.2",
+    "cookie-parser": "1.4.7",
+    "csv-parse": "7.0.3",
+    "dotenv": "18.0.10",
+    "express": "5.3.0",
+    "express-rate-limit": "8.7.6",
+    "helmet": "9.0.0",
+    "mongoose": "9.13.6",
+    "socket.io": "4.8.4",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@types/cookie-parser": "1.4.10",
+    "@types/express": "5.0.6",
+    "@types/node": "26.6.12",
+    "jest": "30.5.2",
+    "mongodb-memory-server-core": "12.1.0",
+    "prettier": "3.10.3",
+    "socket.io-client": "4.8.4",
+    "supertest": "7.3.2",
+    "tsx": "4.23.16",
+    "typescript": "7.1.2"
+  },
+  "jest": {
+    "testMatch": [
+      "<rootDir>/tests/**/*.test.cjs"
+    ],
+    "transform": {},
+    "testTimeout": 90000,
+    "testPathIgnorePatterns": [
+      "foundation.test.cjs$"
+    ]
+  }
+}
