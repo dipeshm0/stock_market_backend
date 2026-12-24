@@ -1,6 +1,7 @@
 import { once } from 'node:events'
 import { setTimeout as delay } from 'node:timers/promises'
 import { application } from './app'
+import { origins, secureSessionCookies, usePartitionedSession } from './config'
 import mongoose from 'mongoose'
 import { connect, disconnect, env } from './db'
 import { databaseError, retryableConnectionError } from './databaseStatus'
@@ -36,6 +37,12 @@ async function main() {
   ready = true
   if (!remoteDev) await listen()
   console.log('Tickroom API ready on port', env.PORT)
+  if (process.env.RENDER === 'true') {
+    const explicit = origins.filter((origin) => usePartitionedSession(origin)).length
+    console.log(
+      `Render NODE_ENV=${env.NODE_ENV} Secure=${secureSessionCookies} explicitCrossSiteOrigins=${explicit}`
+    )
+  }
 
   async function close() {
     ready = false

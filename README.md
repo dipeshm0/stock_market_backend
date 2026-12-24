@@ -86,6 +86,9 @@ FRONTEND_URL=https://your-site.netlify.app
 SESSION_CROSS_SITE_ORIGINS=https://your-site.netlify.app
 ```
 
+The server also recognizes [Render's built-in RENDER flag](https://render.com/docs/environment-variables) and secures cookies there even if NODE_ENV was accidentally left at development. Keep NODE_ENV set to production for the rest of the service. With the settings above the startup log should show `Render NODE_ENV=production Secure=true explicitCrossSiteOrigins=1`. This line reports only the mode, cookie security and number of explicitly configured cross-site origins. Automated test mode stays separate.
+
+* If a Render login response shows Strict with Secure unchecked, verify the deployed commit, check the startup log and remove any development override. For a native Node service, use `npm ci --include=dev && npm run build` and `NODE_ENV=production npm start` as the build and start commands. Redeploy and inspect a fresh POST login response.
 * For 403 responses, check the exact origin, cookie host, CSRF token, forwarded protocol and WebSocket upgrade headers.
 * If login succeeds but the next rooms request returns 401, inspect the POST login response in the browser. For separate sites, check for SameSite=None, Secure and Partitioned. Verify the session origin setting, the deployed build and that API and socket URLs use the same host. For browsers blocking partitioned cookies, use same-site HTTPS subdomains or one reverse-proxied hostname.
 * For a failed health check, check PORT, Atlas network rules, TLS, credentials and replica set support. Use `npm run db:check` with the intended environment. Avoid printing connection strings.

@@ -31,6 +31,31 @@ test('test mode skips .env and supports the legacy APP_ORIGIN setting', () => {
   })
 })
 
+test.each([
+  ['development', 'true', true],
+  [undefined, 'true', true],
+  ['development', 'false', false],
+  ['test', 'true', false],
+])('session transport with NODE_ENV=%s and RENDER=%s', (mode, render, secure) => {
+  const site = 'https://class.example.net'
+  const local = 'http://localhost:5173'
+  jest.replaceProperty(process, 'env', {
+    NODE_ENV: mode,
+    RENDER: render,
+    FRONTEND_URL: site + ',' + local,
+    SESSION_CROSS_SITE_ORIGINS: site,
+  })
+  jest.isolateModules(() => {
+    jest.spyOn(require('dotenv'), 'config').mockReturnValue({ parsed: {} })
+    const { production, secureSessionCookies, usePartitionedSession } = require('../dist/config')
+    expect(production).toBe(false)
+    expect(secureSessionCookies).toBe(secure)
+    expect(usePartitionedSession(site)).toBe(secure)
+    expect(usePartitionedSession(local, 'cross-site')).toBe(false)
+    expect(usePartitionedSession(site + '.invalid', 'cross-site')).toBe(false)
+  })
+})
+
 test('only selected production origins can use partitioned sessions without Fetch Metadata', () => {
   const site = 'https://class.example.net'
   const sameSite = 'https://app.example.org'

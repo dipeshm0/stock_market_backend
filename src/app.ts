@@ -1,4 +1,4 @@
-import { env, usePartitionedSession } from './config'
+import { env, secureSessionCookies, usePartitionedSession } from './config'
 import { accounts } from './accounts'
 import { preferences } from './preferences'
 import { runtime } from './runtime'
@@ -35,7 +35,7 @@ function sessionCookie(req: express.Request): express.CookieOptions {
   const crossSite = usePartitionedSession(req.headers.origin, req.get('Sec-Fetch-Site'))
   return {
     httpOnly: true,
-    secure: production,
+    secure: secureSessionCookies,
     sameSite: crossSite ? 'none' : 'strict',
     partitioned: crossSite,
     path: '/',

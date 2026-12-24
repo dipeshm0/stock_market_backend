@@ -14,6 +14,10 @@ const config = z
   .parse(process.env)
 
 export const production = config.NODE_ENV === 'production'
+// Render terminates HTTPS even when NODE_ENV was copied from a local .env.
+// Keep the session transport policy independent of database and recovery mode.
+export const secureSessionCookies =
+  production || (config.NODE_ENV !== 'test' && process.env.RENDER === 'true')
 const configured =
   config.FRONTEND_URL?.trim() || config.APP_ORIGIN?.trim() || (production ? '' : 'http://localhost:5173')
 // Browsers omit the trailing slash from Origin, even when copied site URLs include it.
@@ -39,14 +43,15 @@ export const allowedOrigin = (origin?: string): origin is string =>
 // Some proxies omit Fetch Metadata. Only already approved HTTPS origins can
 // opt into a partitioned session independently of the browser's header.
 const configuredSites = config.SESSION_CROSS_SITE_ORIGINS?.trim()
-const crossSiteOrigins = production && configuredSites ? parseOrigins(configuredSites) : []
+const crossSiteOrigins = secureSessionCookies && configuredSites ? parseOrigins(configuredSites) : []
 if (crossSiteOrigins.some((origin) => !allowedOrigin(origin)))
   throw Error('SESSION_CROSS_SITE_ORIGINS must be a subset of FRONTEND_URL')
 
 export function usePartitionedSession(origin?: string, fetchSite?: string) {
   return (
-    production &&
+    secureSessionCookies &&
     allowedOrigin(origin) &&
+    origin.startsWith('https://') &&
     (crossSiteOrigins.includes(origin) || fetchSite === 'cross-site')
   )
 }
