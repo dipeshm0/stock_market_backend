@@ -1,8 +1,5 @@
-import dotenv from 'dotenv'
+import './loadEnv'
 import { z } from 'zod'
-
-// Automated tests always use their own environment and a temporary replica set.
-if (process.env.NODE_ENV !== 'test') dotenv.config({ quiet: true })
 
 const config = z
   .object({
@@ -16,8 +13,10 @@ const config = z
   .parse(process.env)
 
 export const production = config.NODE_ENV === 'production'
-const configured = config.FRONTEND_URL || config.APP_ORIGIN || (production ? '' : 'http://localhost:5173')
-export const origins = configured.split(',').map((s) => s.trim())
+const configured =
+  config.FRONTEND_URL?.trim() || config.APP_ORIGIN?.trim() || (production ? '' : 'http://localhost:5173')
+// Browsers omit the trailing slash from Origin, even when copied site URLs include it.
+export const origins = configured.split(',').map((s) => s.trim().replace(/\/$/, ''))
 for (const origin of origins) {
   const url = URL.parse(origin)
   if (
@@ -26,7 +25,7 @@ for (const origin of origins) {
     url.hostname.includes('*') ||
     !(url.protocol === 'https:' || (!production && url.protocol === 'http:'))
   )
-    throw Error('Set FRONTEND_URL to exact frontend origins without paths or trailing slashes')
+    throw Error('Set FRONTEND_URL to exact frontend origins without paths. Production requires HTTPS.')
 }
 if (production && !config.MONGODB_URI?.match(/^mongodb(\+srv)?:\/\//))
   throw Error('Set a production MongoDB URI')

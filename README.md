@@ -10,14 +10,14 @@ npm install
 cp .env.example .env
 ```
 
-Use `Copy-Item .env.example .env` in PowerShell. Preserve existing private settings. Hosting environment variables take precedence over the ignored local file.
+Use `Copy-Item .env.example .env` in PowerShell. The service and database check load the .env next to this package.json regardless of the launch directory. Hosting environment variables take precedence. Restart the service after editing .env. On Render, set variables in the service's Environment panel because Git excludes the local file.
 
 | Setting | Meaning |
 | --- | --- |
 | NODE_ENV | development locally, production on a host. Automated tests select test. |
 | PORT | Provider port or 5000. Express and Socket.IO share one HTTP listener on 0.0.0.0. |
 | MONGODB_URI | Private connection string for an Atlas replica set or sharded cluster, including a dedicated database name. Required in production. |
-| FRONTEND_URL | Comma-separated exact browser origins, no paths, wildcards or trailing slashes. Default development origin is http://localhost:5173. Add http://localhost:4173 for preview. |
+| FRONTEND_URL | Comma-separated exact browser origins without paths or wildcards. One trailing slash is accepted. Production requires HTTPS. Default development origin is http://localhost:5173. Add http://localhost:4173 for preview. |
 | APP_ORIGIN | Legacy fallback when FRONTEND_URL is unset. |
 | TRUST_PROXY_HOPS | Default 1 in production and no proxy trust locally. Set 0 for direct access. Only count proxies that reliably overwrite forwarded headers. |
 | SESSION_SECRET | Reserved for deployment compatibility. The existing opaque cookie sessions use random tokens hashed in MongoDB and require no signing secret. |

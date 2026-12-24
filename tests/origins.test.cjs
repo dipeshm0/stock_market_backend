@@ -1,5 +1,5 @@
 process.env.NODE_ENV = 'test'
-process.env.FRONTEND_URL = 'https://app.example.org, https://class.example.org'
+process.env.FRONTEND_URL = 'https://app.example.org/, https://class.example.org'
 const { application } = require('../dist/app')
 const request = require('supertest')
 

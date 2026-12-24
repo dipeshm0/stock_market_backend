@@ -1,4 +1,4 @@
-import 'dotenv/config'
+import './loadEnv'
 import { mongo } from 'mongoose'
 import { databaseError } from './databaseStatus'
 
