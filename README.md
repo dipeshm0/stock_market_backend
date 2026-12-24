@@ -18,6 +18,7 @@ Use `Copy-Item .env.example .env` in PowerShell. The service and database check 
 | PORT | Provider port or 5000. Express and Socket.IO share one HTTP listener on 0.0.0.0. |
 | MONGODB_URI | Private connection string for an Atlas replica set or sharded cluster, including a dedicated database name. Required in production. |
 | FRONTEND_URL | Comma-separated exact browser origins without paths or wildcards. One trailing slash is accepted. Production requires HTTPS. Default development origin is http://localhost:5173. Add http://localhost:4173 for preview. |
+| SESSION_CROSS_SITE_ORIGINS | Optional comma-separated subset of FRONTEND_URL for production frontends on a different site from the API. Leave empty for local development and same-site hosting. |
 | APP_ORIGIN | Legacy fallback when FRONTEND_URL is unset. |
 | TRUST_PROXY_HOPS | Default 1 in production and no proxy trust locally. Set 0 for direct access. Only count proxies that reliably overwrite forwarded headers. |
 | SESSION_SECRET | Reserved for deployment compatibility. The existing opaque cookie sessions use random tokens hashed in MongoDB and require no signing secret. |
@@ -75,10 +76,18 @@ An optional Linux VPS can run `docker compose up -d --build` with the production
 
 Credentialed requests accept only configured origins. Preflights allow JSON and X-CSRF-Token. The socket handshake checks the origin, cookie, CSRF token and classroom membership. The eight-hour session cookie is HttpOnly, host-only and Secure in production. Local and same-site requests use SameSite=Strict.
 
-For an allowed production frontend on a different site, such as Netlify with a Render API, the browser sends `Sec-Fetch-Site: cross-site`. Preserve this header and Origin through the proxy. The API sets and clears the session using `SameSite=None; Secure; Partitioned`. Browsers supporting [partitioned cookies](https://web.dev/articles/partitioned-cookies) store the session separately for each top-level site. No additional environment variable is needed. Same-site HTTPS subdomains or a single reverse-proxied hostname remain the most compatible deployment.
+The API sets and clears a `SameSite=None; Secure; HttpOnly; Partitioned` session cookie when an approved production origin is listed in `SESSION_CROSS_SITE_ORIGINS` or the browser sends `Sec-Fetch-Site: cross-site`. Browsers supporting [partitioned cookies](https://web.dev/articles/partitioned-cookies) store the session separately for each top-level site. Preserve Origin through the proxy.
+
+For a Netlify frontend calling a Render API on a different site, set these variables on the **Render backend** so the cookie policy also works when a proxy omits Fetch Metadata. Replace the example hostname with your actual Netlify hostname. Retain any other approved origins in FRONTEND_URL. The server rejects a session origin outside that list.
+
+```dotenv
+NODE_ENV=production
+FRONTEND_URL=https://your-site.netlify.app
+SESSION_CROSS_SITE_ORIGINS=https://your-site.netlify.app
+```
 
 * For 403 responses, check the exact origin, cookie host, CSRF token, forwarded protocol and WebSocket upgrade headers.
-* If login succeeds but the next rooms request returns 401, check the browser's blocked-cookie reason. Check that the API receives Sec-Fetch-Site and that the login and socket requests use the same API hostname. For browsers that block partitioned cookies, use the same-site deployment above.
+* If login succeeds but the next rooms request returns 401, inspect the POST login response in the browser. For separate sites, check for SameSite=None, Secure and Partitioned. Verify the session origin setting, the deployed build and that API and socket URLs use the same host. For browsers blocking partitioned cookies, use same-site HTTPS subdomains or one reverse-proxied hostname.
 * For a failed health check, check PORT, Atlas network rules, TLS, credentials and replica set support. Use `npm run db:check` with the intended environment. Avoid printing connection strings.
 * For missing branding on a new database, run the explicit seed. For a suspended service, wait for recovery and have the teacher resume.
 

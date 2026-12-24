@@ -6,6 +6,7 @@ const config = z
     NODE_ENV: z.enum(['production', 'development', 'test']).default('development'),
     MONGODB_URI: z.string().optional(),
     FRONTEND_URL: z.string().optional(),
+    SESSION_CROSS_SITE_ORIGINS: z.string().optional(),
     APP_ORIGIN: z.string().optional(),
     PORT: z.coerce.number().int().min(1).max(65535).default(5000),
     TRUST_PROXY_HOPS: z.coerce.number().int().nonnegative().optional(),
@@ -16,7 +17,8 @@ export const production = config.NODE_ENV === 'production'
 const configured =
   config.FRONTEND_URL?.trim() || config.APP_ORIGIN?.trim() || (production ? '' : 'http://localhost:5173')
 // Browsers omit the trailing slash from Origin, even when copied site URLs include it.
-export const origins = configured.split(',').map((s) => s.trim().replace(/\/$/, ''))
+const parseOrigins = (value: string) => value.split(',').map((s) => s.trim().replace(/\/$/, ''))
+export const origins = parseOrigins(configured)
 for (const origin of origins) {
   const url = URL.parse(origin)
   if (
@@ -33,3 +35,18 @@ if (production && !config.MONGODB_URI?.match(/^mongodb(\+srv)?:\/\//))
 export const env = { ...config, APP_ORIGIN: origins[0] }
 export const allowedOrigin = (origin?: string): origin is string =>
   typeof origin === 'string' && origins.includes(origin)
+
+// Some proxies omit Fetch Metadata. Only already approved HTTPS origins can
+// opt into a partitioned session independently of the browser's header.
+const configuredSites = config.SESSION_CROSS_SITE_ORIGINS?.trim()
+const crossSiteOrigins = production && configuredSites ? parseOrigins(configuredSites) : []
+if (crossSiteOrigins.some((origin) => !allowedOrigin(origin)))
+  throw Error('SESSION_CROSS_SITE_ORIGINS must be a subset of FRONTEND_URL')
+
+export function usePartitionedSession(origin?: string, fetchSite?: string) {
+  return (
+    production &&
+    allowedOrigin(origin) &&
+    (crossSiteOrigins.includes(origin) || fetchSite === 'cross-site')
+  )
+}

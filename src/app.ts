@@ -1,4 +1,4 @@
-import { env } from './config'
+import { env, usePartitionedSession } from './config'
 import { accounts } from './accounts'
 import { preferences } from './preferences'
 import { runtime } from './runtime'
@@ -32,9 +32,7 @@ import {
 } from './security'
 
 function sessionCookie(req: express.Request): express.CookieOptions {
-  // The origin middleware has already validated the caller. Fetch metadata only
-  // selects the cookie policy, including the partition to clear on sign-out.
-  const crossSite = production && req.get('Sec-Fetch-Site') === 'cross-site'
+  const crossSite = usePartitionedSession(req.headers.origin, req.get('Sec-Fetch-Site'))
   return {
     httpOnly: true,
     secure: production,

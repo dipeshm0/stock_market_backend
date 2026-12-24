@@ -18,6 +18,7 @@ async function main() {
   const port = portCheck.address().port
   portCheck.close()
   const origin = process.env.FRONTEND_URL
+  const remoteOrigin = 'https://class.example.net'
   const url = 'http://127.0.0.1:' + port
   let child, socket
   try {
@@ -28,6 +29,8 @@ async function main() {
     const env = {
       ...process.env,
       NODE_ENV: 'production',
+      FRONTEND_URL: origin + ',' + remoteOrigin,
+      SESSION_CROSS_SITE_ORIGINS: remoteOrigin,
       PORT: String(port),
       MONGODB_URI: 'mongodb://' + host + ':' + dbPort + '/' + name,
     }
@@ -59,13 +62,13 @@ async function main() {
       assert.equal(cookie.includes('Partitioned'), crossSite)
     }
 
-    async function login(role, site) {
+    async function login(role, site, frontend = origin) {
       const metadata = site ? { 'Sec-Fetch-Site': site } : {}
       const res = await fetch(url + '/api/login', {
         method: 'POST',
         headers: {
           ...metadata,
-          Origin: origin,
+          Origin: frontend,
           'Content-Type': 'application/json',
           'X-Forwarded-Proto': 'https',
         },
@@ -73,9 +76,9 @@ async function main() {
       })
       assert.equal(res.status, 200)
       const cookie = res.headers.get('set-cookie')
-      checkCookie(cookie, site === 'cross-site')
+      checkCookie(cookie, frontend === remoteOrigin || site === 'cross-site')
       const { csrf } = await res.json()
-      const headers = { ...metadata, Cookie: cookie.split(';')[0], Origin: origin }
+      const headers = { ...metadata, Cookie: cookie.split(';')[0], Origin: frontend }
       async function call(path, data) {
         const result = await fetch(url + '/api/rooms/' + room._id + path, {
           method: data ? 'POST' : 'GET',
@@ -88,8 +91,12 @@ async function main() {
       return { call, headers, csrf }
     }
 
-    for (const action of ['logout', 'password']) {
-      const { headers, csrf } = await login('admin', 'cross-site')
+    for (const [action, site, frontend] of [
+      ['logout', 'cross-site', origin],
+      ['logout', undefined, remoteOrigin],
+      ['password', undefined, remoteOrigin],
+    ]) {
+      const { headers, csrf } = await login('admin', site, frontend)
       const rooms = () => fetch(url + '/api/rooms', { headers })
       assert.equal((await rooms()).status, 200)
       const denied = await fetch(url + '/api/logout', { method: 'POST', headers })
@@ -105,7 +112,9 @@ async function main() {
       assert(cleared.startsWith('sid=;') && cleared.includes('Expires='))
       assert.equal((await rooms()).status, 401)
     }
-    console.log('Cross-site cookie flags, CSRF enforcement, logout and password revocation passed')
+    console.log(
+      'Cross-site cookies with and without Fetch Metadata, CSRF, logout and password revocation passed'
+    )
 
     const teacher = await login('teacher', 'same-site')
     const student = await login('student')

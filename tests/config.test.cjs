@@ -31,6 +31,39 @@ test('test mode skips .env and supports the legacy APP_ORIGIN setting', () => {
   })
 })
 
+test('only selected production origins can use partitioned sessions without Fetch Metadata', () => {
+  const site = 'https://class.example.net'
+  const sameSite = 'https://app.example.org'
+  jest.replaceProperty(process, 'env', {
+    NODE_ENV: 'production',
+    FRONTEND_URL: sameSite + ', ' + site,
+    SESSION_CROSS_SITE_ORIGINS: site + '/',
+    MONGODB_URI: 'mongodb://127.0.0.1/unused',
+  })
+  jest.isolateModules(() => {
+    jest.spyOn(require('dotenv'), 'config').mockReturnValue({ parsed: {} })
+    const { usePartitionedSession } = require('../dist/config')
+    expect(usePartitionedSession(site)).toBe(true)
+    expect(usePartitionedSession(sameSite)).toBe(false)
+    expect(usePartitionedSession(sameSite, 'same-site')).toBe(false)
+    expect(usePartitionedSession(site + '.invalid', 'cross-site')).toBe(false)
+    expect(usePartitionedSession(undefined, 'cross-site')).toBe(false)
+  })
+})
+
+test('the session cookie setting cannot add another allowed origin', () => {
+  jest.replaceProperty(process, 'env', {
+    NODE_ENV: 'production',
+    FRONTEND_URL: 'https://app.example.org',
+    SESSION_CROSS_SITE_ORIGINS: 'https://app.example.org, https://app.example.org.invalid',
+    MONGODB_URI: 'mongodb://127.0.0.1/unused',
+  })
+  jest.isolateModules(() => {
+    jest.spyOn(require('dotenv'), 'config').mockReturnValue({ parsed: {} })
+    expect(() => require('../dist/config')).toThrow(/SESSION_CROSS_SITE_ORIGINS/)
+  })
+})
+
 test.each(['https://*.example.org', 'https://example.org/api', 'http://example.org'])(
   'rejects unsafe or non-origin production value %s',
   (value) => {
