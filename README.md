@@ -73,9 +73,12 @@ An optional Linux VPS can run `docker compose up -d --build` with the production
 
 ## Authentication, CORS and troubleshooting
 
-Credentialed requests accept only configured origins. Preflights allow JSON and X-CSRF-Token. The socket handshake checks the origin, cookie, CSRF token and classroom membership. Login creates an eight-hour HttpOnly SameSite=Strict cookie with Secure in production. The frontend and API must use same-site HTTPS custom hostnames or one reverse-proxied hostname. Unrelated hosting domains cannot rely on third-party cookies. See [browser cookie rules](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie).
+Credentialed requests accept only configured origins. Preflights allow JSON and X-CSRF-Token. The socket handshake checks the origin, cookie, CSRF token and classroom membership. The eight-hour session cookie is HttpOnly, host-only and Secure in production. Local and same-site requests use SameSite=Strict.
+
+For an allowed production frontend on a different site, such as Netlify with a Render API, the browser sends `Sec-Fetch-Site: cross-site`. Preserve this header and Origin through the proxy. The API sets and clears the session using `SameSite=None; Secure; Partitioned`. Browsers supporting [partitioned cookies](https://web.dev/articles/partitioned-cookies) store the session separately for each top-level site. No additional environment variable is needed. Same-site HTTPS subdomains or a single reverse-proxied hostname remain the most compatible deployment.
 
 * For 403 responses, check the exact origin, cookie host, CSRF token, forwarded protocol and WebSocket upgrade headers.
+* If login succeeds but the next rooms request returns 401, check the browser's blocked-cookie reason. Check that the API receives Sec-Fetch-Site and that the login and socket requests use the same API hostname. For browsers that block partitioned cookies, use the same-site deployment above.
 * For a failed health check, check PORT, Atlas network rules, TLS, credentials and replica set support. Use `npm run db:check` with the intended environment. Avoid printing connection strings.
 * For missing branding on a new database, run the explicit seed. For a suspended service, wait for recovery and have the teacher resume.
 

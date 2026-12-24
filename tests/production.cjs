@@ -52,18 +52,30 @@ async function main() {
     }
     await start()
 
-    async function login(role) {
+    function checkCookie(cookie, crossSite) {
+      const sameSite = crossSite ? 'SameSite=None' : 'SameSite=Strict'
+      for (const flag of ['Secure', 'HttpOnly', 'Path=/', sameSite])
+        assert(cookie.includes(flag), 'Missing production cookie attribute ' + flag)
+      assert.equal(cookie.includes('Partitioned'), crossSite)
+    }
+
+    async function login(role, site) {
+      const metadata = site ? { 'Sec-Fetch-Site': site } : {}
       const res = await fetch(url + '/api/login', {
         method: 'POST',
-        headers: { Origin: origin, 'Content-Type': 'application/json', 'X-Forwarded-Proto': 'https' },
+        headers: {
+          ...metadata,
+          Origin: origin,
+          'Content-Type': 'application/json',
+          'X-Forwarded-Proto': 'https',
+        },
         body: JSON.stringify({ email: role + '@tickroom.test', password }),
       })
       assert.equal(res.status, 200)
       const cookie = res.headers.get('set-cookie')
-      for (const flag of ['Secure', 'HttpOnly', 'SameSite=Strict'])
-        assert(cookie.includes(flag), 'Missing production cookie attribute ' + flag)
+      checkCookie(cookie, site === 'cross-site')
       const { csrf } = await res.json()
-      const headers = { Cookie: cookie.split(';')[0], Origin: origin }
+      const headers = { ...metadata, Cookie: cookie.split(';')[0], Origin: origin }
       async function call(path, data) {
         const result = await fetch(url + '/api/rooms/' + room._id + path, {
           method: data ? 'POST' : 'GET',
@@ -76,7 +88,26 @@ async function main() {
       return { call, headers, csrf }
     }
 
-    const teacher = await login('teacher')
+    for (const action of ['logout', 'password']) {
+      const { headers, csrf } = await login('admin', 'cross-site')
+      const rooms = () => fetch(url + '/api/rooms', { headers })
+      assert.equal((await rooms()).status, 200)
+      const denied = await fetch(url + '/api/logout', { method: 'POST', headers })
+      assert.equal(denied.status, 403)
+      const res = await fetch(url + '/api/' + action, {
+        method: 'POST',
+        headers: { ...headers, 'Content-Type': 'application/json', 'X-CSRF-Token': csrf },
+        body: JSON.stringify(action === 'password' ? { current: password, password: randomUUID() } : {}),
+      })
+      assert.equal(res.status, 200)
+      const cleared = res.headers.get('set-cookie')
+      checkCookie(cleared, true)
+      assert(cleared.startsWith('sid=;') && cleared.includes('Expires='))
+      assert.equal((await rooms()).status, 401)
+    }
+    console.log('Cross-site cookie flags, CSRF enforcement, logout and password revocation passed')
+
+    const teacher = await login('teacher', 'same-site')
     const student = await login('student')
     const run = await teacher.call('/control', { action: 'start' })
     socket = io(url, {

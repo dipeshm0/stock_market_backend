@@ -30,6 +30,20 @@ import {
   page,
   publicFields,
 } from './security'
+
+function sessionCookie(req: express.Request): express.CookieOptions {
+  // The origin middleware has already validated the caller. Fetch metadata only
+  // selects the cookie policy, including the partition to clear on sign-out.
+  const crossSite = production && req.get('Sec-Fetch-Site') === 'cross-site'
+  return {
+    httpOnly: true,
+    secure: production,
+    sameSite: crossSite ? 'none' : 'strict',
+    partitioned: crossSite,
+    path: '/',
+  }
+}
+
 export function application(ready: () => boolean = () => true) {
   const app = express(),
     server = createServer(app),
@@ -74,13 +88,7 @@ export function application(ready: () => boolean = () => true) {
       expires: new Date(Date.now() + age),
       kind: 'login',
     })
-    res.cookie('sid', token, {
-      httpOnly: true,
-      secure: production,
-      sameSite: 'strict',
-      maxAge: age,
-      path: '/',
-    })
+    res.cookie('sid', token, { ...sessionCookie(req), maxAge: age })
     res.json({ user: profile(u), csrf: digest('csrf:' + token) })
   })
   api.post('/reset', attempts, async (req, res) => {
@@ -106,7 +114,7 @@ export function application(ready: () => boolean = () => true) {
   api.post('/logout', async (req, res) => {
     await Sessions.deleteOne({ _id: digest(req.cookies.sid) })
     revoke(req.actor._id)
-    res.clearCookie('sid').json(true)
+    res.clearCookie('sid', sessionCookie(req)).json(true)
   })
   api.post('/password', attempts, async (req, res) => {
     const data = z.object({ current: password, password }).parse(req.body),
@@ -118,7 +126,7 @@ export function application(ready: () => boolean = () => true) {
     )
     await audit(req, 'password.changed')
     revoke(u._id)
-    res.clearCookie('sid').json(true)
+    res.clearCookie('sid', sessionCookie(req)).json(true)
   })
   api.put('/settings', admin, async (req, res) => {
     const data = branding.parse(req.body)
