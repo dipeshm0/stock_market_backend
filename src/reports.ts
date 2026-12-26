@@ -113,6 +113,7 @@ export function reports(
           account(run ?? '', u._id, state?.room.capital ?? req.classroom.capital)
         const summary = metrics(book, state?.room ?? req.classroom, state ? quotes(state) : [], weight)
         return {
+          region: (state?.room ?? req.classroom).region,
           user: u._id,
           name: u.name,
           book,

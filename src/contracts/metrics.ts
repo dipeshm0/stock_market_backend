@@ -40,6 +40,7 @@ export function metrics(b: Book, r: Room, q: Quote[], weight: number) {
 export type Summary = ReturnType<typeof metrics>
 export type Entry = { _id: string; text: string; createdAt: string; user: string }
 export type Row = {
+  region?: Room['region']
   user: string
   name: string
   online: boolean

@@ -1,3 +1,6 @@
+import { rules } from './rules'
+import { india, clock, regional, instituteMarket, validHours } from './region'
+export { clock } from './region'
 import { z } from 'zod'
 export const roles = ['admin', 'teacher', 'student'] as const
 export type Role = (typeof roles)[number]
@@ -21,6 +24,7 @@ export const branding = z.object({
   logo: image,
   favicon: image,
   capital: money,
+  region: instituteMarket.optional(),
   drawdownWeight: z.number().min(0).max(10),
 })
 export type Branding = z.infer<typeof branding>
@@ -61,9 +65,10 @@ export const stockInput = z
     'Check price bounds and tick alignment'
   )
 export type Stock = z.infer<typeof stockInput>
-export const clock = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/)
 export const classInput = z
   .object({
+    rules: rules.optional(),
+    region: regional.optional(),
     name,
     teacher: z.uuid(),
     symbols: z
@@ -73,8 +78,8 @@ export const classInput = z
       .refine((s) => new Set(s).size === s.length),
     capital: money,
     interval: z.number().int().min(250).max(1000).default(500),
-    open: clock.default('09:15'),
-    close: clock.default('15:30'),
+    open: clock.default(india.open),
+    close: clock.default(india.close),
     short: z.boolean().default(true),
     margin: z.number().min(0.1).max(1).default(0.5),
     maxQty: positive.int().default(5000),
@@ -84,7 +89,8 @@ export const classInput = z
     bps: z.number().int().min(0).max(500).default(1),
     archived: z.boolean().default(false),
   })
-  .refine((c) => c.open < c.close, 'Open must precede close')
+  .refine(validHours, 'Check session hours, ordered breaks and whole-yen amounts')
+  .refine((c) => c.maxQty >= (c.region?.minQty ?? 1), 'Minimum quantity exceeds maximum')
 export type Room = z.infer<typeof classInput> & { _id: string; code: string }
 export type Member = { user: string; room: string; blocked: boolean; share: boolean }
 export const frames = [5, 15, 30, 60, 180, 300, 900, 1800, 3600, 86400]

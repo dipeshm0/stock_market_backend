@@ -50,6 +50,10 @@ export interface Fill {
   pnl: number
   closed: number
   protected: boolean
+  risk?: number | null
+  riskPct?: number | null
+  ratio?: number | null
+  equityBefore?: number
 }
 export interface Book {
   run: string
@@ -63,6 +67,8 @@ export interface Book {
   peak: number
   drawdown: number
   equity: [number, number][]
+  monitor?: import('./rules').Monitor
+  requests?: string[]
   blocked: boolean
 }
 export function account(run: string, user: string, initial: number): Book {
@@ -82,7 +88,8 @@ export function account(run: string, user: string, initial: number): Book {
   }
 }
 export function fee(r: Room, value: number) {
-  return r.brokerage + Math.round((value * r.bps) / 10000)
+  const unit = r.region?.currency === 'JPY' ? 100 : 1
+  return r.brokerage + unit * Math.round((value * r.bps) / (10000 * unit))
 }
 export const avg = (p: Position) => p.basis / Math.abs(p.qty)
 export function value(b: Book, r: Room, quotes: Quote[]) {

@@ -1,5 +1,6 @@
 import { randomInt } from 'node:crypto'
-import { append, point, IST, seconds } from './contracts/candles'
+import { append, point } from './contracts/candles'
+import { india, wall, tradingDay, civil } from './contracts/region'
 import { presets, type Event, type Status } from './contracts/scenario'
 import type { Room, Candle, Quote, Stock } from './contracts/contracts'
 
@@ -27,6 +28,9 @@ export interface State {
   speed: number
   status: Status
   instruments: Record<string, Instrument>
+  exam?: string
+  recent?: Bars
+  breaks?: number[][]
   events: Event[]
 }
 export type Bars = Record<string, Candle[]>
@@ -67,10 +71,13 @@ export function market(
   room: Room,
   stocks: Stock[],
   seed = randomInt(1, 2147483647),
-  day = Math.floor((Date.now() / 1000 + IST) / 86400) * 86400 - IST
+  originalOpen?: number
 ) {
-  const open = day + seconds(room.open),
-    close = day + seconds(room.close)
+  const m = room.region ?? india,
+    day = originalOpen ? civil(originalOpen * 1000, m.zone) : tradingDay(m)
+  const open = originalOpen ?? wall(day, room.open, m.zone),
+    close = wall(day, room.close, m.zone)
+  const warm = wall(tradingDay(m, open * 1000, true), room.open, m.zone)
   const state: State = {
     id,
     room,
@@ -83,10 +90,26 @@ export function market(
     speed: 1,
     status: 'running',
     instruments: {},
+    recent: {},
+    breaks: m.breaks.map((pair) => pair.map((t) => wall(day, t, m.zone))),
     events: [],
   }
   const bars: Bars = {}
-  for (const stock of stocks) {
+  for (const source of stocks) {
+    const step = m.tick ?? (m.currency === 'JPY' ? 100 : source.tick)
+    const align = (n: number) => Math.max(step, Math.round(n / step) * step)
+    const min = align(source.min),
+      max = Math.max(min + 2 * step, align(source.max))
+    const stock = originalOpen
+      ? source
+      : {
+          ...source,
+          tick: step,
+          min,
+          max,
+          initial: clamp(align(source.initial), min + step, max - step),
+          volatility: source.volatility * m.volatility,
+        }
     const { symbol, initial: p, tick } = stock
     bars[symbol] = []
     state.instruments[symbol] = {
@@ -110,7 +133,7 @@ export function market(
   }
   // Run the same stochastic process before the opening bell. Warm-up ticks are two per five seconds.
   for (let t = 0; t < Math.min(22500, close - open); t += 2.5) {
-    state.now = open - 86400 + t
+    state.now = warm + t
     tick(state, bars, 2.5)
   }
   for (const q of Object.values(state.instruments)) {
@@ -201,12 +224,22 @@ export function tick(s: State, bars: Bars, dt: number) {
     q.bid = clamp(q.price - Math.floor(spread / 2) * tick, a.min, a.max - tick)
     q.ask = clamp(q.bid + spread * tick, q.bid + tick, a.max)
     append(bars[a.symbol], point(s.now, q.price, q.volume), 5, s.open)
+    if (s.recent) {
+      const list = (s.recent[a.symbol] ??= [])
+      const bar = bars[a.symbol].at(-1)!
+      if (list.at(-1)?.time === bar.time) list[list.length - 1] = bar
+      else {
+        list.push(bar)
+        if (list.length > 120) list.shift()
+      }
+    }
   }
 }
 export function advance(s: State, bars: Bars) {
   if (s.now >= s.close) return
   const before = s.now
   s.now += 0.25
+  for (const [a, b] of s.breaks ?? []) if (s.now >= a && s.now < b) s.now = b
   if (s.now >= s.close) {
     s.status = 'ended'
     return

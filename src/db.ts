@@ -43,6 +43,7 @@ export const Sessions = table<{ user: string; expires: Date; version: number; ki
   true
 )
 export const Settings = table<Branding>('InstituteSettings', {
+  region: Schema.Types.Mixed,
   name: String,
   title: String,
   primary: String,
@@ -55,6 +56,8 @@ export const Settings = table<Branding>('InstituteSettings', {
 export const Rooms = table<Room>(
   'Classroom',
   {
+    rules: Schema.Types.Mixed,
+    region: Schema.Types.Mixed,
     name: String,
     teacher: { type: String, index: true },
     code: String,

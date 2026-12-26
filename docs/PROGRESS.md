@@ -1,3 +1,34 @@
+# Tickroom international training extension · 25 December 2026
+
+See the [training guide](TRAINING.md) for routes, timing, controls, scoring, storage, verification and limitations.
+
+Baseline inspected before editing. Two independent Git worktrees with installed dependencies, Node 22.13.1 and npm 10.9.2. Existing frontend changes to README.md and netlify.toml excluded. The original engine uses hundredths, embedded run settings, per-class queues, MongoDB transactions, five-second candles and cookie-authenticated Socket.IO rooms. Keep the independent local protocol copies and manifest checks.
+
+Baseline builds passed, backend Jest 41/41, frontend Jest 26/26 and frontend lint passed. All 3 Playwright flows, 4 Node integration flows and production-mode smoke checks passed on disposable local replica sets.
+
+- [x] International settings, money, time and presets
+- [x] Trading rules and risk
+- [x] Behaviour detection
+- [x] Student and teacher analytics
+- [x] Exams and attempt terminal
+- [x] Monitoring and scoring
+- [x] Report cards and export
+- [x] Regression and integration checks
+
+### Verified extension build
+
+| Check | Result |
+| --- | --- |
+| Backend npm test | Build passed. 70 Jest cases in 11 suites and 12 Node integration flows passed. |
+| Frontend npm test, build and lint | 30 Jest cases in two suites passed. Vite production build and ESLint passed. |
+| Frontend Playwright against compiled disposable API | 4/4 Chrome workflows passed. The exam flow tests preset saving, live trading, refresh while paused, timeframe changes, offline recovery, hand-in, publication, CSV contents, a PDF download and mobile report rendering. |
+| Backend production smoke | Passed against a private temporary replica set with cross-site cookie, CSRF, restart, reconnect and order recovery checks. |
+| Repository checks | Local contract copies match and whitespace checks passed for the implementation. No production data, public deployment or push. |
+
+The integration tests use the original Node test runner with Supertest and Socket.IO. An initial database run under Jest failed during MongoDB driver negotiation, so database-backed tests follow the existing Node integration pattern. Jest covers the business calculations and the two application contract manifests. The emergency shutdown checks reconstruct stored interruption states. They do not exhaustively inject every possible host, network or database failure. See [release boundaries](TRAINING.md#release-boundaries).
+
+---
+
 > Historical record from before the split. Use the [current service guide](../README.md) for commands, environments, deployment and restart behavior.
 
 # Tickroom progress

@@ -1,6 +1,10 @@
+import { examinations } from './examinations'
 import { reports } from './reports'
-import { orderInput, account, type Book } from './contracts/book'
-import { cancel, match, submit, square } from './exchange'
+import { execute } from './orders'
+import { insights, warnings } from './insights'
+import { findings } from './behaviour'
+import { account, type Book } from './contracts/book'
+import { cancel, match, square } from './exchange'
 import { Portfolios, Trades, persist, type Change } from './books'
 import { limiter } from './security'
 import { randomUUID } from 'node:crypto'
@@ -14,7 +18,7 @@ import { allowedOrigin, origins, production } from './config'
 import { access, audit, auth, check, digest, page, staff } from './security'
 import { market, snapshot, advance, type State, type Bars } from './market'
 import { scenario, type Event, type Scenario, type Status } from './contracts/scenario'
-import { seconds, IST } from './contracts/candles'
+import { civil, wall, india } from './contracts/region'
 import { frames, speeds, ticker, type Room, type Candle, type User } from './contracts/contracts'
 const mixed = Schema.Types.Mixed
 export const Runs = table<{
@@ -84,6 +88,7 @@ export function runtime(server: HTTP, room: Router, ready: () => boolean) {
     queues = new Map<string, Promise<unknown>>(),
     presence = new Map<string, number>()
   const pending = new Set<string>()
+  insights(room, io)
   reports(
     room,
     io,
@@ -110,14 +115,27 @@ export function runtime(server: HTTP, room: Router, ready: () => boolean) {
     const e = engines.get(id)
     return !!e && e.state.status !== 'ended'
   }
+  const exams = examinations(room, io, locked, ready)
   io.use(async (socket, next) => {
     try {
       const token = socket.request.headers.cookie?.match(/(?:^|;\s*)sid=([\w-]+)/)?.[1]
-      const { room, csrf } = z.object({ room: z.uuid(), csrf: z.string() }).parse(socket.handshake.auth)
+      const { room, csrf, exam, attempt } = z
+        .object({
+          room: z.uuid(),
+          csrf: z.string(),
+          exam: z.uuid().optional(),
+          attempt: z.uuid().optional(),
+        })
+        .strict()
+        .parse(socket.handshake.auth)
       const user = await auth(token)
       check(user && csrf === digest('csrf:' + token))
       await access(user, room)
-      socket.data = { user, room, token }
+      if (exam || attempt) {
+        check(exam && attempt)
+        await exams.authorizeSocket(user, room, exam, attempt)
+      }
+      socket.data = { user, room, token, exam, attempt }
       next()
     } catch {
       next(Error('Access denied'))
@@ -126,14 +144,17 @@ export function runtime(server: HTTP, room: Router, ready: () => boolean) {
   io.on('connection', (socket) => {
     const { room, user, token } = socket.data as { room: string; user: User; token: string }
     const key = privateRoom(room, user._id)
-    socket.join([room, key, 'user:' + user._id])
+    const { exam, attempt } = socket.data
+    socket.join([room, key, 'user:' + user._id, ...(exam ? ['exam:' + exam, 'attempt:' + attempt] : [])])
     if (user.role !== 'student') socket.join('staff:' + room)
     else {
       presence.set(key, (presence.get(key) ?? 0) + 1)
       io.to('staff:' + room).emit('student:online', user._id)
     }
     const sync = () =>
-      socket.emit('market:snapshot', engines.has(room) ? snapshot(current(room).state) : null)
+      exam
+        ? socket.emit('examination:snapshot', exams.snapshot(exam, attempt))
+        : socket.emit('market:snapshot', engines.has(room) ? snapshot(current(room).state) : null)
     sync()
     let last = 0,
       requests = 0
@@ -178,7 +199,9 @@ export function runtime(server: HTTP, room: Router, ready: () => boolean) {
   const bookFor = (e: Engine, user: string) =>
     accounts(e).get(user) ?? account(e.state.id, user, e.state.room.capital)
   function broadcast(e: Engine, changes: Change[]) {
-    for (const { book, old } of changes) {
+    for (const change of changes) {
+      const { book, old } = change
+      warnings(io, change)
       accounts(e).set(book.user, book)
       const channel = io.to(privateRoom(e.state.room._id, book.user))
       for (const [i, o] of book.orders.entries()) {
@@ -230,29 +253,10 @@ export function runtime(server: HTTP, room: Router, ready: () => boolean) {
         s = e.state
       const member = await Members.findOne({ room: id, user })
       check(member)
-      check(req.body.run === s.id, 'Session has changed', 409)
-      const old = bookFor(e, user),
-        book = structuredClone(old)
-      const action = z.enum(['submit', 'modify', 'cancel', 'square']).parse(req.body.action)
-      if (action === 'submit' || action === 'modify') {
-        const duplicate = book.orders.find((x) => x.key === req.body.ticket?.key)
-        if (duplicate) {
-          res.json(book)
-          return
-        }
-        check(!member.blocked, 'Trading disabled')
-      }
-      check(s.status === 'running', 'Market is not running', 409)
-      if (action === 'cancel' || action === 'modify') {
-        const o = book.orders.find((o) => o.id === req.body.id && o.status === 'pending')
-        check(o, 'Pending order not found', 404)
-        check(action === 'cancel' || !o.oco, 'Cancel linked exits together before replacing', 409)
-        cancel(book, o)
-      }
-      if (action === 'submit' || action === 'modify') submit(book, s, orderInput.parse(req.body.ticket))
-      if (action === 'square') square(book, s, ticker.optional().parse(req.body.symbol))
-      await checkpoint(e, [{ book, old }])
-      res.json(book)
+      const change = execute(bookFor(e, user), s, req.body, member.blocked)
+      if (!change.duplicate) await checkpoint(e, [change])
+      if (change.error) throw change.error
+      res.json(change.book)
     })
   })
   async function settle(e: Engine) {
@@ -262,6 +266,7 @@ export function runtime(server: HTTP, room: Router, ready: () => boolean) {
       const book = structuredClone(old)
       match(book, e.state)
       if (
+        findings(book).length > 0 ||
         book.trades.length !== old.trades.length ||
         book.orders.some(
           (o, i) =>
@@ -295,7 +300,7 @@ export function runtime(server: HTTP, room: Router, ready: () => boolean) {
       )
       await Checkpoints.updateOne({ _id: s.id }, { state: s }, { upsert: true, session })
       await Candles.updateOne({ run: s.id, seq: e.pack }, { bars }, { upsert: true, session })
-      for (const change of changes) await persist(change, session)
+      for (const change of changes) await persist({ ...change, room: s.room._id }, session)
     })
     e.pack++
     broadcast(e, changes)
@@ -303,6 +308,7 @@ export function runtime(server: HTTP, room: Router, ready: () => boolean) {
     e.lastSave = performance.now()
   }
   async function recover() {
+    await exams.recover()
     const seen = new Set<string>()
     for await (const run of Runs.find().sort({ createdAt: -1 }).lean().cursor()) {
       if (seen.has(run.room)) continue
@@ -317,7 +323,7 @@ export function runtime(server: HTTP, room: Router, ready: () => boolean) {
         s.room,
         Object.values(s.instruments).map((q) => q.stock),
         s.seed,
-        s.open - seconds(s.room.open)
+        s.open
       )
       let next = 0
       for await (const pack of Candles.find({ run: s.id }).sort({ seq: 1 }).lean().cursor()) {
@@ -359,6 +365,7 @@ export function runtime(server: HTTP, room: Router, ready: () => boolean) {
     }
     const changes = working.filter(
       ({ book, old }) =>
+        findings(book).length > 0 ||
         book.trades.length !== old.trades.length ||
         book.orders.some(
           (o, i) =>
@@ -372,6 +379,7 @@ export function runtime(server: HTTP, room: Router, ready: () => boolean) {
     for (const { book, old } of working) {
       old.drawdown = book.drawdown
       old.peak = book.peak
+      old.monitor = book.monitor
     }
     await publish(e, from, s.status === 'paused')
     if (s.status === 'ended') io.to(s.room._id).emit('market:ended', snapshot(s))
@@ -414,7 +422,7 @@ export function runtime(server: HTTP, room: Router, ready: () => boolean) {
   room.get('/runs', async (req, res) => {
     res.json(
       await Runs.find({ room: req.classroom._id })
-        .select('createdAt status room')
+        .select('createdAt status room settings.region')
         .sort({ createdAt: -1 })
         .skip(page(req))
         .limit(50)
@@ -440,13 +448,7 @@ export function runtime(server: HTTP, room: Router, ready: () => boolean) {
       : await Stocks.find({ symbol: { $in: r.symbols } })
           .sort({ createdAt: 1 })
           .lean()
-    const { state, bars } = market(
-      randomUUID(),
-      prev?.room ?? r,
-      stocks,
-      prev?.seed,
-      prev ? prev.open - seconds(prev.room.open) : undefined
-    )
+    const { state, bars } = market(randomUUID(), prev?.room ?? r, stocks, prev?.seed, prev?.open)
     if (prev) state.events = prev.events
     const e = createEngine(state, bars)
     await checkpoint(e)
@@ -522,9 +524,10 @@ export function runtime(server: HTTP, room: Router, ready: () => boolean) {
                 'Select an assigned symbol',
                 400
               )
-              const day = Math.floor((s.open + IST) / 86400) * 86400 - IST,
-                at = config.start ? day + seconds(config.start) : s.now + 0.25
-              const duration = config.end ? day + seconds(config.end) - at : config.duration
+              const zone = s.room.region?.zone ?? india.zone,
+                day = civil(s.open * 1000, zone),
+                at = config.start ? wall(day, config.start, zone) : s.now + 0.25
+              const duration = config.end ? wall(day, config.end, zone) - at : config.duration
               check(at > s.now && at < s.close && duration >= 5, 'Check scenario time and duration', 400)
               s.events.push({ ...config, at, duration })
             }
@@ -545,6 +548,7 @@ export function runtime(server: HTTP, room: Router, ready: () => boolean) {
     })
   })
   async function restrict(id: string, user: string) {
+    await exams.restrict(id, user)
     await locked(id, async () => {
       const e = engines.get(id)
       if (!e || !busy(id)) return
@@ -561,8 +565,17 @@ export function runtime(server: HTTP, room: Router, ready: () => boolean) {
   }
   async function close() {
     clearInterval(timer)
+    await exams.close()
     await io.close()
     for (const [id, e] of engines) await locked(id, () => checkpoint(e))
   }
-  return { busy, revoke, recover, close, start, restrict }
+  return {
+    settingsUpdated: () => io.emit('settings:updated'),
+    busy: (id: string) => busy(id) || exams.busy(id),
+    revoke,
+    recover,
+    close,
+    start,
+    restrict,
+  }
 }

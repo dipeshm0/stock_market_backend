@@ -11,4 +11,10 @@ export interface Snapshot {
   quotes: Quote[]
 }
 export type Update = Snapshot & { bars: Record<string, Candle[]> }
-export type RunInfo = { _id: string; createdAt: string; status: Status; room: string }
+export type RunInfo = {
+  _id: string
+  createdAt: string
+  status: Status
+  room: string
+  settings?: { region?: import('./region').Region }
+}

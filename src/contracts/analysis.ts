@@ -1,3 +1,4 @@
+import { tradingDate } from './candles'
 import { z } from 'zod'
 import { hex, type Candle } from './contracts'
 export const names = [
@@ -73,7 +74,7 @@ export const drawing = z.object({
 })
 export type Drawing = z.infer<typeof drawing>
 export type Point = Drawing['points'][number]
-export function calculate(bars: Candle[], s: Study): number[][] {
+export function calculate(bars: Candle[], s: Study, zone?: string): number[][] {
   const { period: n, slow, signal, factor: k } = s
   const c = bars.map((x) => x.close / 100),
     h = bars.map((x) => x.high / 100),
@@ -131,12 +132,12 @@ export function calculate(bars: Candle[], s: Study): number[][] {
       return [m, m.map((x, i) => x + dev[i]), diff(m, dev)]
     }
     case 'VWAP': {
-      let day = 0,
+      let day = '',
         total = 0,
         vol = 0
       return [
         tp.map((x, i) => {
-          const d = Math.floor((bars[i].time + 19800) / 86400)
+          const d = tradingDate(bars[i], zone)
           if (d !== day) total = vol = 0
           day = d
           total += x * v[i]

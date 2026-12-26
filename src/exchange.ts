@@ -1,3 +1,5 @@
+import { entry, monitor, protection, track, marginWarning, invalidStop } from './behaviour'
+import { coverage } from './risk'
 import { randomUUID } from 'node:crypto'
 import { value, fee, type Book, type Ticket, type Order } from './contracts/book'
 import { quotes, type State } from './market'
@@ -30,17 +32,11 @@ function validate(b: Book, s: State, t: Ticket) {
     'Check required order prices',
     400
   )
+  if (t.stop && (buy ? t.stop >= price : t.stop <= price)) invalidStop(b, s, t, price)
   check(!t.stop || (buy ? t.stop < price : t.stop > price), 'Invalid stop-loss', 400)
   check(!t.target || (buy ? t.target > price : t.target < price), 'Invalid target', 400)
   check(t.type !== 'Bracket' || (t.stop && t.target), 'Bracket requires both exits', 400)
-  check(
-    !b.blocked &&
-      t.qty <= r.maxQty &&
-      b.trades.length < r.maxTrades &&
-      value(b, r, quotes(s)).pnl > -r.maxLoss,
-    'Trading limit reached',
-    409
-  )
+  check(t.qty <= r.maxQty, 'Trading limit reached', 409)
   check(
     b.orders.length < 3000 && b.orders.filter((o) => o.status === 'pending').length < 100,
     'Order limit reached',
@@ -48,9 +44,23 @@ function validate(b: Book, s: State, t: Ticket) {
   )
   const qty = b.positions.find((p) => p.symbol === t.symbol)?.qty ?? 0
   const opening = Math.max(0, t.qty - Math.max(0, qty * (buy ? -1 : 1)))
+  if (opening) canEnter(b, s)
+  check(!opening || opening >= (r.region?.minQty ?? 1), 'Below minimum order quantity', 409)
   check(buy || r.short || opening === 0, 'Short selling disabled', 409)
   check(!['Target', 'Trailing stop'].includes(t.type) || !opening, 'Exit requires an open position', 409)
   return opening ? Math.ceil(opening * price * (buy ? 1 : r.margin)) + fee(r, t.qty * price) : 0
+}
+function canEnter(b: Book, s: State) {
+  const m = monitor(b, s)
+  check(
+    !b.blocked &&
+      !m.failed &&
+      s.now >= m.until &&
+      (!!s.exam || b.trades.length < s.room.maxTrades) &&
+      value(b, s.room, quotes(s)).pnl > -s.room.maxLoss,
+    'Trading limit reached or cooling down',
+    409
+  )
 }
 function fire(o: Order, s: State) {
   const p = s.instruments[o.symbol].price,
@@ -84,15 +94,21 @@ function fill(b: Book, s: State, o: Order, forced = false) {
     cost = fee(r, o.qty * price)
   const risk = value(b, r, quotes(s))
   if (o.oco || o.type === 'Target' || o.trail) check(!opening, 'Exit no longer covered', 409)
+  let plan: ReturnType<typeof entry> | undefined
+  const oldRisk = closing ? coverage(b, r, o.symbol).risk : null
   if (opening && !forced) {
-    check(!b.blocked && b.trades.length < r.maxTrades && risk.pnl > -r.maxLoss, 'Risk limit', 409)
+    canEnter(b, s)
     check(buy || r.short, 'Short selling disabled', 409)
     const available = risk.available + o.reserve + Math.floor(released * (old < 0 ? r.margin : 1))
+    if (available < Math.ceil(opening * price * (buy ? 1 : r.margin)) + cost)
+      marginWarning(b, s, o, Math.ceil(opening * price * (buy ? 1 : r.margin)) + cost, available)
     check(
       available >= Math.ceil(opening * price * (buy ? 1 : r.margin)) + cost,
       'Insufficient available capital',
       409
     )
+    check(opening >= (r.region?.minQty ?? 1), 'Below minimum order quantity', 409)
+    plan = entry(b, s, o, price, opening)
   }
   o.price = price
   o.status = 'filled'
@@ -153,15 +169,29 @@ function fill(b: Book, s: State, o: Order, forced = false) {
     fee: cost,
     pnl,
     closed: closing,
-    protected: !!o.stop,
+    protected: !!plan?.risk,
+    risk: plan?.risk,
+    riskPct: plan?.pct,
+    ratio: plan?.ratio,
+    equityBefore: risk.equity,
   })
-  mark(b, s, true)
+  protection(b, s, o.symbol, o.id)
+  mark(
+    b,
+    s,
+    true,
+    closing
+      ? { pnl, symbol: o.symbol, risk: oldRisk, id: o.id, flat: closing === Math.abs(old) }
+      : undefined
+  )
 }
 export function submit(b: Book, s: State, t: Ticket, forced = false) {
   const prior = b.orders.find((o) => o.key === t.key)
   if (prior) return prior
   check(forced || s.status === 'running', 'Market is not running', 409)
   const reserve = forced ? 0 : validate(b, s, t)
+  if (reserve > value(b, s.room, quotes(s)).available)
+    marginWarning(b, s, t, reserve, value(b, s.room, quotes(s)).available)
   check(
     !reserve || value(b, s.room, quotes(s)).available >= reserve,
     'Insufficient available capital',
@@ -170,12 +200,24 @@ export function submit(b: Book, s: State, t: Ticket, forced = false) {
   const o: Order = { ...t, id: randomUUID(), time: s.now, status: 'pending', reserve }
   b.orders.push(o)
   if (fire(o, s)) fill(b, s, o, forced)
+  else if (reserve) {
+    const pos = b.positions.find((x) => x.symbol === t.symbol)?.qty ?? 0
+    entry(
+      b,
+      s,
+      o,
+      t.limit ?? t.trigger ?? estimate(s, t),
+      t.qty - Math.max(0, pos * (t.side === 'Buy' ? -1 : 1)),
+      true
+    )
+  }
   return o
 }
-export function mark(b: Book, s: State, record = false) {
+export function mark(b: Book, s: State, record = false, closed?: Parameters<typeof track>[3]) {
   const v = value(b, s.room, quotes(s))
   b.peak = Math.max(b.peak, v.equity)
-  b.drawdown = Math.max(b.drawdown, 1 - v.equity / b.peak)
+  b.drawdown = Math.max(b.drawdown, 1 - v.equity / Math.max(1, b.peak))
+  track(b, s, v, closed)
   if (record || s.now - (b.equity.at(-1)?.[0] ?? 0) >= 60) b.equity.push([s.now, v.equity])
   return v
 }
@@ -210,7 +252,12 @@ export function match(b: Book, s: State) {
     }
   }
   for (const o of b.orders) {
-    if (o.status !== 'pending' || !fire(o, s)) continue
+    if (o.status !== 'pending') continue
+    const prior = o.trigger
+    if (!fire(o, s)) {
+      if (o.trail && prior !== o.trigger) protection(b, s, o.symbol, o.id)
+      continue
+    }
     try {
       fill(b, s, o)
     } catch (err) {

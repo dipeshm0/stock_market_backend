@@ -1,4 +1,6 @@
 import { env, secureSessionCookies, usePartitionedSession } from './config'
+import { validHours, profile as marketProfile } from './contracts/region'
+import { rules } from './contracts/rules'
 import { accounts } from './accounts'
 import { preferences } from './preferences'
 import { runtime } from './runtime'
@@ -11,7 +13,15 @@ import * as argon2 from '@node-rs/argon2'
 import mongoose from 'mongoose'
 import { parse } from 'csv-parse/sync'
 import { z } from 'zod'
-import { branding, classInput, email, password, stockInput, name } from './contracts/contracts'
+import {
+  type Room,
+  branding,
+  classInput,
+  email,
+  password,
+  stockInput,
+  name,
+} from './contracts/contracts'
 import { production, Settings, Users, Rooms, Members, Sessions, Stocks, Audit } from './db'
 import {
   errors,
@@ -128,6 +138,19 @@ export function application(ready: () => boolean = () => true) {
   })
   api.put('/settings', admin, async (req, res) => {
     const data = branding.parse(req.body)
+    if (data.region) {
+      check(
+        validHours({ ...data.region, region: data.region, capital: data.capital }),
+        'Check session hours, breaks and currency precision',
+        400
+      )
+      check(
+        (await Stocks.countDocuments({ symbol: { $in: data.region.symbols } })) ===
+          data.region.symbols.length,
+        'Select valid symbols',
+        400
+      )
+    }
     for (const url of [data.logo, data.favicon])
       if (url) {
         const b = Buffer.from(url.split(',')[1], 'base64')
@@ -141,6 +164,7 @@ export function application(ready: () => boolean = () => true) {
         )
       }
     await Settings.updateOne({ _id: 'institute' }, data)
+    live.settingsUpdated()
     await audit(req, 'settings.updated')
     res.json(true)
   })
@@ -169,8 +193,29 @@ export function application(ready: () => boolean = () => true) {
       )
     )
   })
-  async function validateRoom(body: unknown, actor: Express.Request['actor']) {
-    const data = classInput.parse(body)
+  async function validateRoom(body: unknown, actor: Express.Request['actor'], old?: Room) {
+    const institute = old ? null : await Settings.findById('institute').lean()
+    const m = institute?.region
+    const { open, close, brokerage, bps } = m ?? {}
+    const data = classInput.parse({
+      capital: institute?.capital,
+      open,
+      close,
+      brokerage,
+      bps,
+      region: old?.region ?? (m ? marketProfile(m) : undefined),
+      ...z.record(z.string(), z.unknown()).parse(body),
+    })
+    check(
+      !Object.values(data.rules?.actions ?? {}).some((a) => a === 'Fail' || a === 'Deduct'),
+      'Invalid classroom response',
+      400
+    )
+    check(
+      !old || (old.region?.currency ?? 'INR') === (data.region?.currency ?? 'INR'),
+      'Create a new classroom to change currency',
+      409
+    )
     check(actor.role === 'admin' || actor._id === data.teacher)
     check(
       (await Users.exists({ _id: data.teacher, active: true, role: 'teacher' })) &&
@@ -189,10 +234,21 @@ export function application(ready: () => boolean = () => true) {
     res.status(201).json(r)
   })
   api.use('/rooms/:id', classroom, room)
+  room.put('/rules', staff, async (req, res) => {
+    const data = rules.parse(req.body)
+    check(
+      !Object.values(data.actions).some((a) => a === 'Fail' || a === 'Deduct'),
+      'Marks apply only to examinations',
+      400
+    )
+    await Rooms.updateOne({ _id: req.classroom._id }, { rules: data })
+    await audit(req, 'rules.updated', req.classroom._id)
+    res.json(true)
+  })
   room.put('/', staff, async (req, res) => {
     const r = req.classroom
     check(!busy(r._id), 'End the market before editing', 409)
-    await Rooms.updateOne({ _id: r._id }, await validateRoom(req.body, req.actor))
+    await Rooms.updateOne({ _id: r._id }, await validateRoom(req.body, req.actor, r))
     revoke(r.teacher)
     for (const id of await Members.distinct('user', { room: r._id })) revoke(id)
     await audit(req, 'class.edited', r._id)

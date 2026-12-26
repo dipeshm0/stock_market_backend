@@ -1,12 +1,45 @@
 import { Schema, type ClientSession } from 'mongoose'
+import { findings } from './behaviour'
+import type { Flag } from './contracts/rules'
 import { table } from './db'
 import { type Book, type Order, type Fill } from './contracts/book'
 const mixed = Schema.Types.Mixed
+export const Mistakes = table<Flag>('TradingMistake', {
+  room: { type: String, index: true },
+  user: { type: String, index: true },
+  run: { type: String, index: true },
+  exam: { type: String, index: true },
+  attempt: { type: String, index: true },
+  order: String,
+  symbol: String,
+  category: String,
+  severity: String,
+  description: String,
+  action: String,
+  actual: mixed,
+  threshold: mixed,
+  expected: String,
+  explanation: String,
+  suggestion: String,
+  time: Number,
+  real: String,
+  review: String,
+  feedback: String,
+  evidence: mixed,
+  region: mixed,
+})
+export async function storeFlags(change: Change, session: ClientSession) {
+  const list = change.flags ?? findings(change.book)
+  if (list.length) await Mistakes.insertMany(list, { session, ordered: true })
+}
+
 const identity = { run: String, user: String }
 type Owner = { run: string; user: string }
-export const Portfolios = table<Owner & { book: Book }>('Portfolio', { ...identity, book: mixed }, [
-  ['run', 'user'],
-])
+export const Portfolios = table<Owner & { book: Book; room?: string; exam?: string }>(
+  'Portfolio',
+  { ...identity, room: { type: String, index: true }, exam: { type: String, index: true }, book: mixed },
+  [['run', 'user']]
+)
 const Orders = table<Owner & { key: string; data: Order }>(
   'Order',
   { ...identity, key: String, data: mixed },
@@ -25,8 +58,18 @@ const Ledger = table<Owner & { fee: number; realized: number; value: number }>('
   value: Number,
 })
 const Resets = table<Owner & { book: Book }>('PracticeReset', { ...identity, book: mixed })
-export type Change = { book: Book; old?: Book; archive?: Book }
-export async function persist({ book, old, archive }: Change, session: ClientSession) {
+export type Change = {
+  room?: string
+  exam?: string
+  error?: Error
+  flags?: import('./contracts/rules').Flag[]
+  book: Book
+  old?: Book
+  archive?: Book
+}
+export async function persist(change: Change, session: ClientSession) {
+  let { book, old, archive } = change
+  await storeFlags(change, session)
   const { run, user } = book,
     owner = { run, user }
   if (archive) {
@@ -34,7 +77,11 @@ export async function persist({ book, old, archive }: Change, session: ClientSes
     await Resets.create([{ ...owner, book: archive }], { session })
     old = archive
   }
-  await Portfolios.updateOne(owner, { book }, { session, upsert: true })
+  await Portfolios.updateOne(
+    owner,
+    { book, room: change.room, exam: change.exam },
+    { session, upsert: true }
+  )
   const changed = book.orders.filter((x, i) => JSON.stringify(x) !== JSON.stringify(old?.orders[i]))
   if (changed.length)
     await Orders.bulkWrite(

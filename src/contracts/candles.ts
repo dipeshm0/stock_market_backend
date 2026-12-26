@@ -1,8 +1,18 @@
 import type { Candle } from './contracts'
-export const IST = 19800
+import { india } from './region'
+// Bars are replaced, not retimed, by the live chart. Reuse date labels across indicator updates.
+const dates = new WeakMap<Candle, { zone: string; day: string }>()
+const calendars = new Map<string, Intl.DateTimeFormat>()
+export function tradingDate(c: Candle, zone: string = india.zone) {
+  const found = dates.get(c)
+  if (found?.zone === zone) return found.day
+  if (!calendars.has(zone)) calendars.set(zone, new Intl.DateTimeFormat('en-CA', { timeZone: zone }))
+  const day = calendars.get(zone)!.format(c.time * 1000)
+  dates.set(c, { zone, day })
+  return day
+}
 export function bucket(time: number, seconds: number, anchor: number) {
-  const base = seconds === 86400 ? -IST : anchor
-  return Math.floor((time - base) / seconds) * seconds + base
+  return Math.floor((time - anchor) / seconds) * seconds + anchor
 }
 export function append(bars: Candle[], point: Candle, seconds: number, anchor: number) {
   const time = bucket(point.time, seconds, anchor)
@@ -17,16 +27,30 @@ export function append(bars: Candle[], point: Candle, seconds: number, anchor: n
   bar.close = point.close
   bar.volume += point.volume
 }
-export function aggregate(input: Candle[], seconds: number, anchor: number) {
+export function aggregate(input: Candle[], seconds: number, anchor: number, zone?: string) {
   const out: Candle[] = []
-  for (const c of input) append(out, c, seconds, anchor)
+  let previous = ''
+  for (const c of input) {
+    if (seconds !== 86400) {
+      append(out, c, seconds, anchor)
+      continue
+    }
+    // Use the first observed bar on each civil date, even on 23- and 25-hour days.
+    const day = tradingDate(c, zone)
+    if (day !== previous) out.push({ ...c })
+    else {
+      const bar = out.at(-1)!
+      bar.high = Math.max(bar.high, c.high)
+      bar.low = Math.min(bar.low, c.low)
+      bar.close = c.close
+      bar.volume += c.volume
+    }
+    previous = day
+  }
   return out
 }
 export function point(time: number, price: number, volume: number): Candle {
   return { time, open: price, high: price, low: price, close: price, volume }
-}
-export function exchangeTime(time: number) {
-  return new Date((time + IST) * 1000).toISOString().slice(11, 19)
 }
 export function seconds(clock: string) {
   const [h, m] = clock.split(':').map(Number)
